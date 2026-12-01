@@ -24,6 +24,8 @@
 #include "controls.h"
 #include "oled.h"
 #include "game_assets.h"
+#include "engine.h"
+#include "map.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,7 +56,7 @@ UART_HandleTypeDef huart5;
 /* USER CODE BEGIN PV */
 typedef enum {
     SCREEN_TITLE = 0,
-    SCREEN_JOYSTICK_TEST
+    SCREEN_GAME
 } ScreenState_t;
 /* USER CODE END PV */
 
@@ -113,46 +115,27 @@ int main(void)
   uint32_t boot_tick = HAL_GetTick();
   OLED_Init();
   Controls_Init();
+  Engine_Init();
   OLED_DrawBitmap(TITLE_SCREEN);
-  OLED_DrawBitmap(CONTROL_SCREEN);
   ScreenState_t current_screen = SCREEN_TITLE;
+  MatrixMap_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
-  {
-      float turn = Controls_GetTurn(); // -1.0f (left) to +1.0f (right)
-      float move = Controls_GetMove(); // -1.0f (back) to +1.0f (forward)
-
-      // Red LED test: turn ON whenever joystick leaves the center deadzone
-      if (turn != 0.0f || move != 0.0f) {
-          HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
-      } else {
-          HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
-      }
-
-      // Switch from Title Screen to Joystick Test when P1 (PA11) is pressed
-      if (current_screen == SCREEN_TITLE) {
-          if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_WEAPON)) {
-              current_screen = SCREEN_JOYSTICK_TEST;
-          }
-          HAL_Delay(20);
-      } else {
-          // OLED orientation test: map [-1.0, +1.0] to screen coordinates
-          int cx = 64 + (int)(turn * 50.0f);
-          int cy = 32 - (int)(move * 24.0f);
-
-          OLED_Clear();
-          OLED_DrawPixel(64, 32, 1);
-
-          for (int dx = -2; dx <= 2; dx++) {
-              OLED_DrawVertLine(cx + dx, cy - 2, cy + 2, 1);
-          }
-
-          OLED_Update();
-          HAL_Delay(20); // ~50 FPS test loop
-      }
+	  {
+	      if (current_screen == SCREEN_TITLE) {
+	          if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_WEAPON)) {
+	              current_screen = SCREEN_GAME;
+	          }
+	          HAL_Delay(20);
+	      }else {
+	    	    Engine_Update(0.02f);
+	    	    Engine_Render();
+	    	    Engine_UpdateMatrixMap();
+	    	    HAL_Delay(20);
+	    	}
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
