@@ -8,25 +8,32 @@
 #include "map.h"
 #include "main.h"
 
-// Each byte holds 8 column bits for one row (bit 0 = CL0/PB8 ... bit 7 = CL7/PB15)
-static uint8_t matrix_fb[8] = {0};
+static volatile uint8_t matrix_fb[8] = {0};
+static volatile uint8_t matrix_ready = 0;
 
 static void Matrix_AllOff(void) {
-    // Rows HIGH = PNP transistors OFF; Columns LOW = NPN transistors OFF
-    GPIOC->BSRR = 0x00FF;            // Set PC0..PC7 HIGH (OFF)
-    GPIOB->BSRR = (0xFF00U << 16);   // Reset PB8..PB15 LOW (OFF)
+    GPIOC->BSRR = 0x00FFU;           // PC0..PC7 HIGH (PNP rows OFF)
+    GPIOB->BSRR = (0xFF00U << 16);   // PB8..PB15 LOW (NPN columns OFF)
 }
 
 void MatrixMap_Init(void) {
+    // Ensure PC4 (Row 4, where the player sits) is configured as output
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = GPIO_PIN_4;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
     Matrix_AllOff();
+    matrix_ready = 1;
 }
 
-// Builds an 8x8 local radar window centered on the player
 void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float posY) {
     int px = (int)posX;
     int py = (int)posY;
-    uint32_t now = HAL_GetTick();
-    uint8_t player_blink = ((now / 200) % 2); // Blink player LED every 200 ms
+    uint8_t player_blink = ((HAL_GetTick() / 120U) % 2U); // Fast 120 ms blink
 
     for (int r = 0; r < 8; r++) {
         uint8_t row_bits = 0;
@@ -36,32 +43,29 @@ void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float pos
             int map_x = px - 4 + c;
 
             if (r == 4 && c == 4) {
-                // Player position at center (4,4)
-                if (player_blink) row_bits |= (1U << c);
+                if (player_blink) row_bits |= (1U << c); // Blinking player at center
             } else if (map_x < 0 || map_x >= 16 || map_y < 0 || map_y >= 16) {
-                row_bits |= (1U << c); // Treat out-of-bounds as solid wall
+                row_bits |= (1U << c); // Outer boundary wall
             } else if (map[map_y][map_x] > 0) {
-                row_bits |= (1U << c); // Wall cell ON
+                row_bits |= (1U << c); // Solid wall LED ON
             }
         }
         matrix_fb[r] = row_bits;
     }
 }
 
-// Multiplexes all 8 rows (call once per frame or in a 1 ms timer interrupt)
-void MatrixMap_Refresh(void) {
-    for (int r = 0; r < 8; r++) {
-        Matrix_AllOff();
+// Advances 1 row every 1 ms (full 8x8 frame every 8 ms = 125 Hz)
+void MatrixMap_Tick_1ms(void) {
+    if (!matrix_ready) return;
 
-        // Load column bits onto PB8..PB15
-        uint32_t cols = ((uint32_t)matrix_fb[r]) << 8;
-        GPIOB->BSRR = cols;
-
-        // Pull row r (PC0..PC7) LOW to turn on PNP driver
-        GPIOC->BSRR = (1U << (r + 16));
-
-        // Short hold (~150 us) for uniform brightness
-        for (volatile int d = 0; d < 1200; d++) { __NOP(); }
-    }
+    static uint8_t current_row = 0;
     Matrix_AllOff();
+
+    // Set column bits on PB8..PB15
+    GPIOB->BSRR = ((uint32_t)matrix_fb[current_row]) << 8;
+
+    // Pull active row (PC0..PC7) LOW
+    GPIOC->BSRR = (1U << (current_row + 16));
+
+    current_row = (current_row + 1) & 0x07U;
 }
