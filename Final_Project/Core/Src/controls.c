@@ -1,7 +1,13 @@
+/*
+ * controls.c
+ *
+ *  Created on: Dec 1, 2026
+ *      Author: Angelo Gabriel Zipperer
+ */
 #include "controls.h"
 
 // Matches the ADC handle CubeMX generates (change if you use hadc2)
-extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc3;
 
 #define ADC_CENTER    2048
 #define ADC_DEADZONE  250   // Ignores slight thumbstick wobble near center
@@ -32,9 +38,8 @@ static float Normalize_Axis(uint16_t raw) {
 }
 
 void Controls_Init(void) {
-    // Calibrate STM32G4 ADC for accurate center readings, then start DMA
-    HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
-    HAL_ADC_Start_DMA(&hadc1, (uint32_t*)joy_raw, 2);
+    HAL_ADCEx_Calibration_Start(&hadc3, ADC_SINGLE_ENDED);
+    HAL_ADC_Start_DMA(&hadc3, (uint32_t*)joy_raw, 2);
 }
 
 float Controls_GetTurn(void) {
