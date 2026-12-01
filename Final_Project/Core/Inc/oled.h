@@ -14,5 +14,6 @@ void OLED_Clear(void);
 void OLED_Update(void);
 void OLED_DrawPixel(int x, int y, int color);
 void OLED_DrawVertLine(int x, int y_start, int y_end, int color);
+void OLED_DrawBitmap(const uint8_t *bitmap);
 
 #endif
