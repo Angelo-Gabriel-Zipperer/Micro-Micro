@@ -26,6 +26,7 @@
 #include "game_assets.h"
 #include "engine.h"
 #include "map.h"
+#include "7seg.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -119,23 +120,32 @@ int main(void)
   OLED_DrawBitmap(TITLE_SCREEN);
   ScreenState_t current_screen = SCREEN_TITLE;
   MatrixMap_Init();
+  Seg7_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
 	  {
-	      if (current_screen == SCREEN_TITLE) {
-	          if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_WEAPON)) {
-	              current_screen = SCREEN_GAME;
-	          }
-	          HAL_Delay(20);
-	      }else {
-	    	    Engine_Update(0.02f);
-	    	    Engine_Render();
-	    	    Engine_UpdateMatrixMap();
-	    	    HAL_Delay(20);
-	    	}
+	  if (current_screen == SCREEN_TITLE) {
+	      if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_FIRE)) {
+	          Controls_ClearAll();
+	          current_screen = SCREEN_GAME;
+	      }
+	      HAL_Delay(20);
+	  } else {
+		    Engine_Update(0.02f);
+		    Engine_Render();
+		    Engine_UpdateMatrixMap();
+
+		    if (Engine_GetHudMode() == HUD_MODE_LIFE) {
+		        Seg7_SetDisplay('L', Engine_GetLife());
+		    } else {
+		        Seg7_SetDisplay('A', Engine_GetAmmo());
+		    }
+
+		    HAL_Delay(20);
+		}
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
