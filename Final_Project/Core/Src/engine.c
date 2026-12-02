@@ -14,52 +14,161 @@
 
 static const uint8_t world_map[MAP_HEIGHT][MAP_WIDTH] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-    {1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,1,0,0,1,1,1,0,0,0,1},
-    {1,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1},
-    {1,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1},
-    {1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,1},
-    {1,1,1,0,1,1,1,0,0,0,0,0,1,0,0,1},
-    {1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1},
-    {1,0,1,1,0,0,0,0,0,1,0,0,0,0,0,1},
-    {1,0,1,0,0,0,1,1,0,1,1,1,1,0,0,1},
-    {1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1},
-    {1,0,0,1,0,0,1,0,0,0,1,0,0,0,0,1},
-    {1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,1},
+    {1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1},
+    {1,0,0,0,1,0,0,0,1,0,1,0,0,0,0,1},
+    {1,1,1,1,1,0,1,1,1,0,1,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1},
+    {1,1,1,1,1,0,0,0,0,0,1,0,0,0,0,1},
+    {1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1},
+    {1,1,1,1,1,0,0,0,0,0,1,0,0,0,0,1},
+    {1,0,0,0,1,0,0,0,0,0,1,1,0,0,1,1},
+    {1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1},
+    {1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1},
+    {1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1},
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
 };
 
+
+#define NUM_MONSTER_TYPES 3 // [type][0 = Living, 1 = Dead][16 rows]
 // 16x16 DOOM-style horned imp sprite (each uint16_t is one row, MSB = left pixel)
-static const uint16_t enemy_sprite[16] = {
-    0b0010000000000100,
-    0b0011001111001100,
-    0b0001111111111000,
-    0b0001101111011000,
-    0b0001111111111000,
-    0b0000111001110000,
-    0b0011111111111100,
-    0b0111111111111110,
-    0b1101111111111011,
-    0b1101111111111011,
-    0b1000111111110001,
-    0b0000111001110000,
-    0b0001110000111000,
-    0b0001100000011000,
-    0b0011100000011100,
-    0b0111000000001110
+static const uint16_t enemy_sprites[NUM_MONSTER_TYPES][2][16] = {
+    // Monster Type 0 - Resistor
+    {
+    	// [0] Living
+    	{
+    	    0x0000, // Row 0
+    	    0x0000, // Row 1
+    	    0x0000, // Row 2
+    	    0x0000, // Row 3
+    	    0x0000, // Row 4
+    	    0x1188, // Row 5  (top of zig-zag)
+    	    0x6A56, // Row 6  (middle of zig-zag)
+    	    0x4422, // Row 7  (bottom of zig-zag + leads)
+    	    0x4002, // Row 8  (left & right legs)
+    	    0x4002, // Row 9
+    	    0x4002, // Row 10
+    	    0x4002, // Row 11
+    	    0x4002, // Row 12
+    	    0x4002, // Row 13
+    	    0x0000, // Row 14
+    	    0x0000  // Row 15
+    	},
+        // [1] Dead frame
+        {
+            0x0000,	//0
+			0x0000,	//1
+			0x0000,	//2
+			0x0000,	//3
+			0x0000,	//4
+			0x1FF8,	//5
+			0x7FFE,	//6
+			0x5FFA,	//7
+			0x4002,	//8
+			0x4002,	//9
+			0x4002,	//10
+			0x4002,	//11
+			0x4002,	//12
+			0x4002,	//13
+			0x0000,	//14
+			0x0000  //15
+        }
+    },
+	// Monster Type 1 - Capacitor
+	    {
+	        // [0] Living frame
+	        {
+	            0x0000,	//0
+				0x0000,	//1
+	            0x0000,	//2
+				0x0380,	//3
+				0x0440,	//4
+				0x05C0,	//5
+				0x05C0,	//6
+				0x05C0,	//7
+				0x05C0,	//8
+				0x0380,	//9
+				0x0280,	//10
+				0x0280,	//11
+				0x0280,	//12
+				0x0080,	//13
+				0x0000,	//14
+				0x0000	//15
+	        },
+	        // [1] Dead frame
+	        {
+		            0x0000,	//0
+					0x0000,	//1
+		            0x0280, //2
+					0x0820, //3
+					0x0440,	//4
+					0x29E8,	//5
+					0x0BE0,	//6
+					0x0BE0,	//7
+					0x25D0,	//8
+					0x0380,	//9
+					0x0280, //10
+					0x0280,	//11
+					0x0280,	//12
+					0x0080,	//13
+					0x0000,	//14
+					0x0000	//15
+	        }
+	    },
+		// Monster Type 2 - Inductor
+		    {
+		        // [0] Living frame
+		        {
+			        0x0000,	//0
+					0x0000,	//1
+			        0x0000,	//2
+					0x0000,	//3
+					0x0000,	//4
+					0x0DB0,	//5
+					0x724E,	//6
+					0x524A,	//7
+					0x4002,	//8
+					0x4002,	//9
+					0x4002,	//10
+					0x4002,	//11
+					0x4002,	//12
+					0x4002,	//13
+					0x0000,	//14
+					0x0000	//15
+		        },
+		        // [1] Dead frame
+		        {
+			            0x0000,	//0
+						0x0000,	//1
+			            0x0000,	//2
+						0x0000,	//3
+						0x0000,	//4
+						0x0D30,	//5
+						0x724E,	//6
+						0x524A,	//7
+						0x4082,	//8
+						0x4002,	//9
+						0x4002,	//10
+						0x4002,	//11
+						0x4002,	//12
+						0x4002,	//13
+						0x0000,	//14
+						0x0000	//15
+		        }
+		    }
 };
 
 typedef struct {
-    float x;
-    float y;
-    int hp;
-    uint8_t alive;
-    float hit_timer;
-    float attack_cd;
+      float x;
+      float y;
+      int hp;
+      uint8_t alive;
+      uint8_t type;
+      float hit_timer;
+      float attack_cd;
 } Enemy_t;
-
 static Enemy_t enemies[MAX_ENEMIES];
 static float z_buffer[SCREEN_W];
 
@@ -80,13 +189,18 @@ static void Spawn_Enemies(void) {
         { 4.5f,  2.5f},
         { 8.5f,  4.5f},
         {11.5f,  7.5f},
-        { 4.5f, 10.5f},
+        { 4.5f,  9.5f},
         {13.5f, 13.5f}
     };
+    // 0 = Resistor, 1 = Capacitor, 2 = Inductor
+    const uint8_t types[MAX_ENEMIES] = { 0, 1, 2, 1, 2 };
+    const int     hps[MAX_ENEMIES]   = { 2, 2, 3, 2, 4 }; // Inductor takes more hits
+
     for (int i = 0; i < MAX_ENEMIES; i++) {
         enemies[i].x = coords[i][0];
         enemies[i].y = coords[i][1];
-        enemies[i].hp = 2;
+        enemies[i].type = types[i];
+        enemies[i].hp = hps[i];
         enemies[i].alive = 1;
         enemies[i].hit_timer = 0.0f;
         enemies[i].attack_cd = 1.0f;
@@ -94,12 +208,12 @@ static void Spawn_Enemies(void) {
 }
 
 void Engine_Init(void) {
-    posX = 2.5f;
-    posY = 2.5f;
-    dirX = 1.0f;
-    dirY = 0.0f;
-    planeX = 0.0f;
-    planeY = 0.66f;
+    posX = 8.5f;    // Middle X (column 8)
+    posY = 14.5f;   // Lowest open Y (row 14, just above the row-15 border wall)
+    dirX = 0.0f;    // Facing North (up the map)
+    dirY = -1.0f;
+    planeX = 0.66f; // Camera plane perpendicular to North
+    planeY = 0.0f;
 
     shoot_timer = 0.0f;
     damage_flash = 0.0f;
@@ -334,7 +448,10 @@ static void Render_Enemies(void) {
 
     for (int idx = 0; idx < MAX_ENEMIES; idx++) {
         int i = order[idx];
-        if (!enemies[i].alive) continue;
+
+        // 0 = Living sprite, 1 = Dead corpse sprite
+        uint8_t anim_frame = enemies[i].alive ? 0 : 1;
+        uint8_t is_flashing = (enemies[i].alive && enemies[i].hit_timer > 0.0f);
 
         float spriteX = enemies[i].x - posX;
         float spriteY = enemies[i].y - posY;
@@ -354,8 +471,6 @@ static void Render_Enemies(void) {
         int drawStartX = -spriteSize / 2 + spriteScreenX;
         int drawEndX   =  spriteSize / 2 + spriteScreenX;
 
-        uint8_t is_flashing = (enemies[i].hit_timer > 0.0f);
-
         for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
             if (stripe < 0 || stripe >= SCREEN_W) continue;
             if (transformY >= z_buffer[stripe]) continue; // Occluded by closer wall
@@ -363,22 +478,40 @@ static void Render_Enemies(void) {
             int texX = ((stripe - drawStartX) * 16) / spriteSize;
             if (texX < 0) texX = 0;
             if (texX > 15) texX = 15;
-            uint16_t col_mask = (1U << (15 - texX));
+
+            int draw_texX = texX;
+            if (enemies[i].alive && ((HAL_GetTick() / 250U) % 2U)) {
+                draw_texX = 15 - texX; // Mirrors living sprite left-to-right for walk animation
+            }
+            uint16_t col_mask = (1U << (15 - draw_texX));
 
             int y0 = (drawStartY < 0) ? 0 : drawStartY;
             int y1 = (drawEndY >= SCREEN_H) ? (SCREEN_H - 1) : drawEndY;
+            const uint16_t *spr = enemy_sprites[enemies[i].type][anim_frame];
 
-            for (int y = y0; y <= y1; y++) {
-                int texY = ((y - drawStartY) * 16) / spriteSize;
-                if (texY < 0) texY = 0;
-                if (texY > 15) texY = 15;
+                        for (int y = y0; y <= y1; y++) {
+                            int texY = ((y - drawStartY) * 16) / spriteSize;
+                            if (texY < 0) texY = 0;
+                            if (texY > 15) texY = 15;
 
-                uint8_t pixel_on = (enemy_sprite[texY] & col_mask) ? 1 : 0;
-                if (pixel_on) {
-                    // Normal: white pixel; Hit flash: alternating stripes
-                    uint8_t color = is_flashing ? ((y + stripe) & 1U) : 1U;
-                    OLED_DrawPixel(stripe, y, color);
-                }
+                            uint8_t pixel_on = (spr[texY] & col_mask) ? 1 : 0;
+
+                            if (pixel_on) {
+                                // Draw enemy body in BLACK (0), or flash stripes when hit
+                                uint8_t color = is_flashing ? ((y + stripe) & 1U) : 0U;
+                                OLED_DrawPixel(stripe, y, color);
+                            } else {
+                                // 1-pixel WHITE outline around the black sprite so it stands out on black floor/ceiling
+                                uint8_t left_on  = (draw_texX > 0)  && (spr[texY] & (1U << (16 - draw_texX)));
+                                uint8_t right_on = (draw_texX < 15) && (spr[texY] & (1U << (14 - draw_texX)));
+                                uint8_t up_on    = (texY > 0)       && (spr[texY - 1] & col_mask);
+                                uint8_t down_on  = (texY < 15)      && (spr[texY + 1] & col_mask);
+
+                                if (left_on || right_on || up_on || down_on) {
+                                    OLED_DrawPixel(stripe, y, 1U);
+                                }
+                            }
+
             }
         }
     }
