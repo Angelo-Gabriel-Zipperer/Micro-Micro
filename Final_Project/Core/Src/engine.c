@@ -8,9 +8,10 @@
 #include "engine.h"
 #include "oled.h"
 #include "controls.h"
+#include "map.h"
+#include "main.h"
 #include <math.h>
 
-// 1 = Solid Wall, 0 = Empty Floor
 static const uint8_t world_map[MAP_HEIGHT][MAP_WIDTH] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1},
@@ -30,13 +31,67 @@ static const uint8_t world_map[MAP_HEIGHT][MAP_WIDTH] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
 };
 
-// Player position, direction vector, and camera plane (FOV ~66 deg)
+// 16x16 DOOM-style horned imp sprite (each uint16_t is one row, MSB = left pixel)
+static const uint16_t enemy_sprite[16] = {
+    0b0010000000000100,
+    0b0011001111001100,
+    0b0001111111111000,
+    0b0001101111011000,
+    0b0001111111111000,
+    0b0000111001110000,
+    0b0011111111111100,
+    0b0111111111111110,
+    0b1101111111111011,
+    0b1101111111111011,
+    0b1000111111110001,
+    0b0000111001110000,
+    0b0001110000111000,
+    0b0001100000011000,
+    0b0011100000011100,
+    0b0111000000001110
+};
+
+typedef struct {
+    float x;
+    float y;
+    int hp;
+    uint8_t alive;
+    float hit_timer;
+    float attack_cd;
+} Enemy_t;
+
+static Enemy_t enemies[MAX_ENEMIES];
+static float z_buffer[SCREEN_W];
+
 static float posX, posY;
 static float dirX, dirY;
 static float planeX, planeY;
 
-// Weapon recoil / muzzle flash timer (in seconds)
 static float shoot_timer = 0.0f;
+static float damage_flash = 0.0f;
+static uint8_t current_weapon = 0; // 0 = Pistol, 1 = Shotgun
+static int player_life = 100;
+static int player_ammo = 50;
+static HudMode_t hud_mode = HUD_MODE_AMMO;
+static uint8_t game_state = 0; // 0 = Playing, 1 = Victory, 2 = Game Over
+
+static void Spawn_Enemies(void) {
+    const float coords[MAX_ENEMIES][2] = {
+        { 4.5f,  2.5f},
+        { 8.5f,  4.5f},
+        {11.5f,  7.5f},
+        { 4.5f, 10.5f},
+        {13.5f, 13.5f}
+    };
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        enemies[i].x = coords[i][0];
+        enemies[i].y = coords[i][1];
+        enemies[i].hp = 2;
+        enemies[i].alive = 1;
+        enemies[i].hit_timer = 0.0f;
+        enemies[i].attack_cd = 1.0f;
+    }
+}
 
 void Engine_Init(void) {
     posX = 2.5f;
@@ -45,18 +100,145 @@ void Engine_Init(void) {
     dirY = 0.0f;
     planeX = 0.0f;
     planeY = 0.66f;
+
     shoot_timer = 0.0f;
+    damage_flash = 0.0f;
+    current_weapon = 0;
+    player_life = 100;
+    player_ammo = 50;
+    hud_mode = HUD_MODE_AMMO;
+    game_state = 0;
+
+    Spawn_Enemies();
+}
+
+// Checks straight-line wall occlusion between (x0, y0) and (x1, y1)
+static uint8_t Has_LineOfSight(float x0, float y0, float x1, float y1) {
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float dist = sqrtf(dx * dx + dy * dy);
+    int steps = (int)(dist * 4.0f);
+    if (steps < 1) return 1;
+
+    float sx = dx / (float)steps;
+    float sy = dy / (float)steps;
+    float cx = x0;
+    float cy = y0;
+
+    for (int i = 0; i < steps; i++) {
+        cx += sx;
+        cy += sy;
+        int mx = (int)cx;
+        int my = (int)cy;
+        if (mx < 0 || mx >= MAP_WIDTH || my < 0 || my >= MAP_HEIGHT) return 0;
+        if (world_map[my][mx] > 0) return 0;
+    }
+    return 1;
+}
+
+static void Handle_Player_Shot(void) {
+    int damage = (current_weapon == 0) ? 1 : 2;
+    float max_angle = (current_weapon == 0) ? 0.14f : 0.28f; // Shotgun has wider spread
+    float max_range = (current_weapon == 0) ? 10.0f : 6.0f;
+
+    int best_idx = -1;
+    float best_dist = max_range;
+
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        if (!enemies[i].alive) continue;
+
+        float dx = enemies[i].x - posX;
+        float dy = enemies[i].y - posY;
+        float dist = sqrtf(dx * dx + dy * dy);
+        if (dist > best_dist || dist < 0.1f) continue;
+
+        // Forward dot product and perpendicular offset
+        float forward = (dx * dirX + dy * dirY) / dist;
+        float side_off = fabsf(dx * (-dirY) + dy * dirX) / dist;
+
+        if (forward > 0.7f && side_off <= max_angle && Has_LineOfSight(posX, posY, enemies[i].x, enemies[i].y)) {
+            best_dist = dist;
+            best_idx = i;
+        }
+    }
+
+    if (best_idx >= 0) {
+        enemies[best_idx].hp -= damage;
+        enemies[best_idx].hit_timer = 0.18f;
+        if (enemies[best_idx].hp <= 0) {
+            enemies[best_idx].alive = 0;
+        }
+    }
+}
+
+static void Update_Enemies(float dt) {
+    int alive_count = 0;
+
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        if (!enemies[i].alive) continue;
+        alive_count++;
+
+        if (enemies[i].hit_timer > 0.0f) {
+            enemies[i].hit_timer -= dt;
+            if (enemies[i].hit_timer < 0.0f) enemies[i].hit_timer = 0.0f;
+        }
+        if (enemies[i].attack_cd > 0.0f) {
+            enemies[i].attack_cd -= dt;
+        }
+
+        float dx = posX - enemies[i].x;
+        float dy = posY - enemies[i].y;
+        float dist = sqrtf(dx * dx + dy * dy);
+
+        // Chase player when within 6.5 units and visible
+        if (dist < 6.5f && dist > 1.1f && Has_LineOfSight(enemies[i].x, enemies[i].y, posX, posY)) {
+            float speed = 1.1f * dt;
+            float vx = (dx / dist) * speed;
+            float vy = (dy / dist) * speed;
+
+            if (world_map[(int)enemies[i].y][(int)(enemies[i].x + vx * 2.0f)] == 0) {
+                enemies[i].x += vx;
+            }
+            if (world_map[(int)(enemies[i].y + vy * 2.0f)][(int)enemies[i].x] == 0) {
+                enemies[i].y += vy;
+            }
+        }
+
+        // Melee / close attack when within 1.6 units
+        if (dist <= 1.6f && enemies[i].attack_cd <= 0.0f) {
+            player_life -= 10;
+            if (player_life < 0) player_life = 0;
+            enemies[i].attack_cd = 1.4f;
+            damage_flash = 0.15f;
+            hud_mode = HUD_MODE_LIFE; // Briefly switch 7-seg to show Life drop
+        }
+    }
+
+    if (alive_count == 0) {
+        game_state = 1; // Victory!
+    } else if (player_life <= 0) {
+        game_state = 2; // Game Over!
+    }
 }
 
 void Engine_Update(float dt) {
-    float move_input = Controls_GetMove(); // -1.0f to +1.0f
-    float turn_input = Controls_GetTurn(); // -1.0f to +1.0f
+    // If Victory or Game Over, pressing P1 restarts the match
+    if (game_state != 0) {
+        if (Controls_ReadButton(BTN_FIRE)) {
+            Controls_ClearAll();
+            Engine_Init();
+        }
+        return;
+    }
 
-    const float move_speed = 3.2f * dt;    // Grid units per second
-    const float rot_speed  = 2.2f * dt;    // Radians per second
-    const float margin     = 0.25f;        // Collision radius from walls
+    float move_input = Controls_GetMove();
+    float turn_input = Controls_GetTurn();
 
-    // 1. Forward / Backward movement with wall sliding
+    const float move_speed = 3.2f * dt;
+    const float rot_speed  = 2.2f * dt;
+    const float margin     = 0.25f;
+
+    // 1. Movement with wall sliding
     if (move_input != 0.0f) {
         float stepX = dirX * move_input * move_speed;
         float stepY = dirY * move_input * move_speed;
@@ -74,9 +256,9 @@ void Engine_Update(float dt) {
         }
     }
 
-    // 2. Rotate camera direction and camera plane
+    // 2. Camera rotation
     if (turn_input != 0.0f) {
-        float angle = turn_input * rot_speed; // Flip sign if left/right feels inverted
+        float angle = turn_input * rot_speed;
         float cosA = cosf(angle);
         float sinA = sinf(angle);
 
@@ -89,10 +271,27 @@ void Engine_Update(float dt) {
         planeY = oldPlaneX * sinA + planeY * cosA;
     }
 
-    // 3. Handle weapon trigger (P4 / BTN_WEAPON or BTN_SHOOT)
-    if (Controls_ReadButton(BTN_WEAPON) || Controls_ReadButton(BTN_SHOOT)) {
-        shoot_timer = 0.12f; // 120 ms recoil & muzzle flash
+    // 3. P1: Fire weapon
+    if (Controls_ReadButton(BTN_FIRE) && player_ammo > 0) {
+        shoot_timer = (current_weapon == 0) ? 0.12f : 0.22f;
+        player_ammo--;
         HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+        Handle_Player_Shot();
+    }
+
+    // 4. P2: Change weapon
+    if (Controls_ReadButton(BTN_WEAPON)) {
+        current_weapon = !current_weapon;
+    }
+
+    // 5. P3: Show Life on 7-seg
+    if (Controls_ReadButton(BTN_SHOW_LIFE)) {
+        hud_mode = HUD_MODE_LIFE;
+    }
+
+    // 6. P4: Show Ammo on 7-seg
+    if (Controls_ReadButton(BTN_SHOW_AMMO)) {
+        hud_mode = HUD_MODE_AMMO;
     }
 
     if (shoot_timer > 0.0f) {
@@ -100,6 +299,87 @@ void Engine_Update(float dt) {
         if (shoot_timer <= 0.0f) {
             shoot_timer = 0.0f;
             HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
+        }
+    }
+
+    if (damage_flash > 0.0f) {
+        damage_flash -= dt;
+        if (damage_flash < 0.0f) damage_flash = 0.0f;
+    }
+
+    Update_Enemies(dt);
+}
+
+static void Render_Enemies(void) {
+    // Sort enemy indices back-to-front (painter's algorithm)
+    int order[MAX_ENEMIES];
+    float dist_sq[MAX_ENEMIES];
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        order[i] = i;
+        float dx = enemies[i].x - posX;
+        float dy = enemies[i].y - posY;
+        dist_sq[i] = dx * dx + dy * dy;
+    }
+    for (int i = 0; i < MAX_ENEMIES - 1; i++) {
+        for (int j = i + 1; j < MAX_ENEMIES; j++) {
+            if (dist_sq[order[i]] < dist_sq[order[j]]) {
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+
+    float invDet = 1.0f / (planeX * dirY - dirX * planeY);
+
+    for (int idx = 0; idx < MAX_ENEMIES; idx++) {
+        int i = order[idx];
+        if (!enemies[i].alive) continue;
+
+        float spriteX = enemies[i].x - posX;
+        float spriteY = enemies[i].y - posY;
+
+        float transformX = invDet * (dirY * spriteX - dirX * spriteY);
+        float transformY = invDet * (-planeY * spriteX + planeX * spriteY);
+
+        if (transformY <= 0.2f) continue; // Behind camera
+
+        int spriteScreenX = (int)((SCREEN_W / 2.0f) * (1.0f + transformX / transformY));
+        int spriteSize = (int)fabsf((float)SCREEN_H / transformY);
+        if (spriteSize > 96) spriteSize = 96;
+        if (spriteSize < 2) continue;
+
+        int drawStartY = -spriteSize / 2 + SCREEN_H / 2;
+        int drawEndY   =  spriteSize / 2 + SCREEN_H / 2;
+        int drawStartX = -spriteSize / 2 + spriteScreenX;
+        int drawEndX   =  spriteSize / 2 + spriteScreenX;
+
+        uint8_t is_flashing = (enemies[i].hit_timer > 0.0f);
+
+        for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
+            if (stripe < 0 || stripe >= SCREEN_W) continue;
+            if (transformY >= z_buffer[stripe]) continue; // Occluded by closer wall
+
+            int texX = ((stripe - drawStartX) * 16) / spriteSize;
+            if (texX < 0) texX = 0;
+            if (texX > 15) texX = 15;
+            uint16_t col_mask = (1U << (15 - texX));
+
+            int y0 = (drawStartY < 0) ? 0 : drawStartY;
+            int y1 = (drawEndY >= SCREEN_H) ? (SCREEN_H - 1) : drawEndY;
+
+            for (int y = y0; y <= y1; y++) {
+                int texY = ((y - drawStartY) * 16) / spriteSize;
+                if (texY < 0) texY = 0;
+                if (texY > 15) texY = 15;
+
+                uint8_t pixel_on = (enemy_sprite[texY] & col_mask) ? 1 : 0;
+                if (pixel_on) {
+                    // Normal: white pixel; Hit flash: alternating stripes
+                    uint8_t color = is_flashing ? ((y + stripe) & 1U) : 1U;
+                    OLED_DrawPixel(stripe, y, color);
+                }
+            }
         }
     }
 }
@@ -112,21 +392,30 @@ static void Draw_HUD_And_Weapon(void) {
     OLED_DrawPixel(64, 29, 1);
     OLED_DrawPixel(64, 35, 1);
 
-    // Simple DOOM-style centered pistol barrel at bottom of screen
+    // Damage border flash when hit by an enemy
+    if (damage_flash > 0.0f) {
+        OLED_DrawVertLine(0, 0, 63, 1);
+        OLED_DrawVertLine(127, 0, 63, 1);
+    }
+
+    // Weapon sprite (Pistol vs Double-Barrel Shotgun)
     int recoil = (shoot_timer > 0.0f) ? 3 : 0;
-    int top_y = 48 + recoil;
+    int top_y = (current_weapon == 0 ? 48 : 45) + recoil;
+    int half_w = (current_weapon == 0) ? 6 : 11;
 
-    for (int x = 58; x <= 70; x++) {
-        OLED_DrawVertLine(x, top_y, 63, 0); // Clear background behind gun
+    for (int x = 64 - half_w; x <= 64 + half_w; x++) {
+        OLED_DrawVertLine(x, top_y, 63, 0);
     }
-    OLED_DrawVertLine(58, top_y, 63, 1);     // Left barrel edge
-    OLED_DrawVertLine(70, top_y, 63, 1);     // Right barrel edge
-    for (int x = 58; x <= 70; x++) {
-        OLED_DrawPixel(x, top_y, 1);         // Top sight bar
+    OLED_DrawVertLine(64 - half_w, top_y, 63, 1);
+    OLED_DrawVertLine(64 + half_w, top_y, 63, 1);
+    if (current_weapon == 1) {
+        OLED_DrawVertLine(64, top_y, 63, 1);
     }
-    OLED_DrawVertLine(64, top_y - 2, top_y, 1); // Front sight post
+    for (int x = 64 - half_w; x <= 64 + half_w; x++) {
+        OLED_DrawPixel(x, top_y, 1);
+    }
+    OLED_DrawVertLine(64, top_y - 2, top_y, 1);
 
-    // Muzzle flash burst when firing
     if (shoot_timer > 0.04f) {
         OLED_DrawVertLine(64, 38, 45, 1);
         OLED_DrawVertLine(61, 41, 45, 1);
@@ -134,11 +423,58 @@ static void Draw_HUD_And_Weapon(void) {
     }
 }
 
+static void Draw_End_Banner(uint8_t won) {
+    OLED_Clear();
+    // Draw a crisp double border frame
+    for (int x = 10; x < 118; x++) {
+        OLED_DrawPixel(x, 12, 1);
+        OLED_DrawPixel(x, 51, 1);
+    }
+    OLED_DrawVertLine(10, 12, 51, 1);
+    OLED_DrawVertLine(117, 12, 51, 1);
+
+    if (won) {
+        // Big "WIN" in center (x = 42..86, y = 22..42)
+        // W
+        OLED_DrawVertLine(42, 22, 42, 1);
+        OLED_DrawVertLine(48, 30, 42, 1);
+        OLED_DrawVertLine(54, 22, 42, 1);
+        for (int x = 42; x <= 54; x++) OLED_DrawPixel(x, 42, 1);
+        // I
+        OLED_DrawVertLine(64, 22, 42, 1);
+        // N
+        OLED_DrawVertLine(74, 22, 42, 1);
+        OLED_DrawVertLine(86, 22, 42, 1);
+        for (int i = 0; i <= 12; i++) OLED_DrawPixel(74 + i, 22 + (i * 20) / 12, 1);
+    } else {
+        // Big "DEAD" in center (x = 34..94, y = 22..42)
+        // D
+        OLED_DrawVertLine(34, 22, 42, 1);
+        OLED_DrawVertLine(44, 24, 40, 1);
+        for (int x = 34; x <= 43; x++) { OLED_DrawPixel(x, 22, 1); OLED_DrawPixel(x, 42, 1); }
+        // E
+        OLED_DrawVertLine(50, 22, 42, 1);
+        for (int x = 50; x <= 60; x++) { OLED_DrawPixel(x, 22, 1); OLED_DrawPixel(x, 32, 1); OLED_DrawPixel(x, 42, 1); }
+        // A
+        OLED_DrawVertLine(66, 24, 42, 1);
+        OLED_DrawVertLine(76, 24, 42, 1);
+        for (int x = 67; x <= 75; x++) { OLED_DrawPixel(x, 22, 1); OLED_DrawPixel(x, 32, 1); }
+        // D
+        OLED_DrawVertLine(82, 22, 42, 1);
+        OLED_DrawVertLine(92, 24, 40, 1);
+        for (int x = 82; x <= 91; x++) { OLED_DrawPixel(x, 22, 1); OLED_DrawPixel(x, 42, 1); }
+    }
+    OLED_Update();
+}
+
 void Engine_Render(void) {
+    if (game_state == 1) { Draw_End_Banner(1); return; }
+    if (game_state == 2) { Draw_End_Banner(0); return; }
+
     OLED_Clear();
 
+    // 1. Cast walls and store perpendicular distance in z_buffer[]
     for (int x = 0; x < SCREEN_W; x++) {
-        // Camera X coordinate in range [-1, +1]
         float cameraX = 2.0f * (float)x / (float)SCREEN_W - 1.0f;
         float rayDirX = dirX + planeX * cameraX;
         float rayDirY = dirY + planeY * cameraX;
@@ -168,7 +504,6 @@ void Engine_Render(void) {
             sideDistY = ((float)mapY + 1.0f - posY) * deltaDistY;
         }
 
-        // Digital Differential Analysis (DDA) loop
         int hit = 0;
         int side = 0;
         while (hit == 0) {
@@ -190,22 +525,43 @@ void Engine_Render(void) {
 
         float perpWallDist = (side == 0) ? (sideDistX - deltaDistX) : (sideDistY - deltaDistY);
         if (perpWallDist < 0.05f) perpWallDist = 0.05f;
+        z_buffer[x] = perpWallDist;
 
         int lineHeight = (int)((float)SCREEN_H / perpWallDist);
         int drawStart = -lineHeight / 2 + SCREEN_H / 2;
         int drawEnd   =  lineHeight / 2 + SCREEN_H / 2;
 
-        // Draw walls with 1-bit monochrome depth shading:
-        // North/South walls (side == 0) render solid; East/West walls (side == 1) render striped
         if (side == 0 || (x % 2 == 0)) {
             OLED_DrawVertLine(x, drawStart, drawEnd, 1);
         } else {
-            // Always draw top and bottom wall edges so corners stay sharp
             OLED_DrawPixel(x, drawStart, 1);
             OLED_DrawPixel(x, drawEnd, 1);
         }
     }
 
+    // 2. Render billboard enemies clipped by z_buffer[]
+    Render_Enemies();
+
+    // 3. Draw crosshair and weapon overlay
     Draw_HUD_And_Weapon();
+
     OLED_Update();
 }
+
+void Engine_UpdateMatrixMap(void) {
+    float ex[MAX_ENEMIES];
+    float ey[MAX_ENEMIES];
+    uint8_t alive[MAX_ENEMIES];
+
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        ex[i] = enemies[i].x;
+        ey[i] = enemies[i].y;
+        alive[i] = enemies[i].alive;
+    }
+
+    MatrixMap_UpdateFromPlayer(world_map, posX, posY, ex, ey, alive, MAX_ENEMIES);
+}
+
+HudMode_t Engine_GetHudMode(void) { return hud_mode; }
+int Engine_GetLife(void)          { return player_life; }
+int Engine_GetAmmo(void)          { return player_ammo; }
