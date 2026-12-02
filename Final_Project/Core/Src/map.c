@@ -2,7 +2,7 @@
  * map.c
  *
  *  Created on: Dec 1, 2026
- *      Author: Aluno
+ *      Author: Angelo Gabriel Zipperer
  */
 
 #include "map.h"
@@ -12,8 +12,17 @@ static volatile uint8_t matrix_fb[8] = {0};
 static volatile uint8_t matrix_ready = 0;
 
 static void Matrix_AllOff(void) {
-    GPIOC->BSRR = 0x00FFU;           // PC0..PC7 HIGH (PNP rows OFF)
-    GPIOB->BSRR = (0xFF00U << 16);   // PB8..PB15 LOW (NPN columns OFF)
+    GPIOC->BSRR = (0x0F00U << 16);   // PC8..PC11 LOW (7-seg digits OFF)
+    GPIOC->BSRR = 0x00FFU;           // PC0..PC7 HIGH (Matrix PNP rows OFF)
+    GPIOB->BSRR = (0xFF00U << 16);   // PB8..PB15 LOW (Matrix NPN columns OFF)
+}
+
+void MatrixMap_DrawRow(uint8_t row) {
+    if (!matrix_ready || row > 7U) return;
+
+    Matrix_AllOff();
+    GPIOB->BSRR = ((uint32_t)matrix_fb[row]) << 8;
+    GPIOC->BSRR = (1U << (row + 16U));
 }
 
 void MatrixMap_Init(void) {
@@ -30,10 +39,14 @@ void MatrixMap_Init(void) {
     matrix_ready = 1;
 }
 
-void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float posY) {
+void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float posY,
+                                const float *enemyX, const float *enemyY,
+                                const uint8_t *enemyAlive, int enemyCount) {
     int px = (int)posX;
     int py = (int)posY;
-    uint8_t player_blink = ((HAL_GetTick() / 120U) % 2U); // Fast 120 ms blink
+    uint32_t now = HAL_GetTick();
+    uint8_t player_blink = ((now / 120U) % 2U);
+    uint8_t enemy_blink  = ((now / 60U) % 2U);
 
     for (int r = 0; r < 8; r++) {
         uint8_t row_bits = 0;
@@ -43,17 +56,28 @@ void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float pos
             int map_x = px - 4 + c;
 
             if (r == 4 && c == 4) {
-                if (player_blink) row_bits |= (1U << c); // Blinking player at center
+                if (player_blink) row_bits |= (1U << c);
             } else if (map_x < 0 || map_x >= 16 || map_y < 0 || map_y >= 16) {
-                row_bits |= (1U << c); // Outer boundary wall
+                row_bits |= (1U << c);
             } else if (map[map_y][map_x] > 0) {
-                row_bits |= (1U << c); // Solid wall LED ON
+                row_bits |= (1U << c);
             }
         }
         matrix_fb[r] = row_bits;
     }
-}
 
+    // Overlay alive enemies onto the 8x8 radar window
+    if (enemy_blink && enemyX && enemyY && enemyAlive) {
+        for (int i = 0; i < enemyCount; i++) {
+            if (!enemyAlive[i]) continue;
+            int ex = (int)enemyX[i] - (px - 4);
+            int ey = (int)enemyY[i] - (py - 4);
+            if (ex >= 0 && ex < 8 && ey >= 0 && ey < 8 && !(ex == 4 && ey == 4)) {
+                matrix_fb[ey] |= (1U << ex);
+            }
+        }
+    }
+}
 // Advances 1 row every 1 ms (full 8x8 frame every 8 ms = 125 Hz)
 void MatrixMap_Tick_1ms(void) {
     if (!matrix_ready) return;
