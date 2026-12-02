@@ -126,28 +126,28 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
-	  {
-	  if (current_screen == SCREEN_TITLE) {
-	      if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_FIRE)) {
-	          Controls_ClearAll();
-	          current_screen = SCREEN_GAME;
-	      }
-	      HAL_Delay(20);
-	  } else {
-		    Engine_Update(0.02f);
-		    Engine_Render();
-		    Engine_UpdateMatrixMap();
+    {
+        if (current_screen == SCREEN_TITLE) {
+            Seg7_Clear();
+            if ((HAL_GetTick() - boot_tick) > 500 && Controls_ReadButton(BTN_FIRE)) {
+                Controls_ClearAll();
+                current_screen = SCREEN_GAME;
+            }
+            HAL_Delay(20);
+        } else {
+            Engine_Update(0.02f);
+            Engine_Render();
+            Engine_UpdateMatrixMap();
 
-		    if (Engine_GetHudMode() == HUD_MODE_LIFE) {
-		        Seg7_SetDisplay('L', Engine_GetLife());
-		    } else {
-		        Seg7_SetDisplay('A', Engine_GetAmmo());
-		    }
+            if (Engine_GetHudMode() == HUD_MODE_LIFE) {
+                Seg7_SetDisplay(0, Engine_GetLife());   // P3 -> " 100", "  90"...
+            } else {
+                Seg7_SetDisplay('X', Engine_GetAmmo()); // P4 -> "X050", "X049"...
+            }
 
-		    HAL_Delay(20);
-		}
+            HAL_Delay(20);
+        }
     /* USER CODE END WHILE */
-
     /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
