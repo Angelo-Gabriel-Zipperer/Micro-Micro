@@ -11,7 +11,26 @@
 #include "map.h"
 #include "main.h"
 #include <math.h>
-
+// Wall Bricks
+static const uint16_t wall_brick[16] = {
+    0x0000, // Mortar
+    0x7F7F, // Brick row A
+    0x7F7F,
+    0x7F7F,
+    0x0000, // Mortar
+    0xF7F7, // Brick row B (staggered)
+    0xF7F7,
+    0xF7F7,
+    0x0000, // Mortar
+    0x7F7F, // Brick row A
+    0x7F7F,
+    0x7F7F,
+    0x0000, // Mortar
+    0xF7F7, // Brick row B (staggered)
+    0xF7F7,
+    0xF7F7
+};
+//World Map
 static const uint8_t world_map[MAP_HEIGHT][MAP_WIDTH] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1},
@@ -160,6 +179,56 @@ static const uint16_t enemy_sprites[NUM_MONSTER_TYPES][2][16] = {
 		    }
 };
 
+#define NUM_WEAPONS 3 // 0 = Taser, 1 = Pistol, 2 = Shotgun
+
+// [weapon][0 = Idle, 1 = Fire Frame 1, 2 = Fire Frame 2][16 rows]
+static const uint16_t weapon_sprites[NUM_WEAPONS][3][16] = {
+    // 0: Taser
+    {
+        { // taser0 (Idle)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+            0x0000, 0x0000, 0x0480, 0x0B40, 0x0840, 0x0780, 0x0480, 0x0780
+        },
+        { // taser1 (Spark 1)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0840,
+            0x0480, 0x0B40, 0x14A0, 0x0B40, 0x0840, 0x0780, 0x0480, 0x0780
+        },
+        { // taser2 (Spark 2)
+            0x0000, 0x0000, 0x0000, 0x0480, 0x0300, 0x0780, 0x0300, 0x0480,
+            0x0000, 0x0B40, 0x14A0, 0x0B40, 0x0840, 0x0780, 0x0480, 0x0780
+        }
+    },
+    // 1: Stylish Pistol
+    {
+        { // gun0 (Idle)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+            0x0000, 0x0000, 0x0380, 0x0640, 0x0740, 0x0740, 0x0740, 0x0740
+        },
+        { // gun1 (Muzzle flash)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0380, 0x07C0, 0x06C0, 0x07C0,
+            0x0380, 0x0000, 0x0380, 0x0640, 0x0740, 0x0740, 0x0740, 0x0740
+        },
+        { // gun2 (Smoke / sparks)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0540, 0x0280, 0x0540, 0x0280,
+            0x0540, 0x0000, 0x0380, 0x0640, 0x0740, 0x0740, 0x0740, 0x0740
+        }
+    },
+    // 2: Shotgun
+    {
+        { // shoot0 (Idle)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+            0x0000, 0x0000, 0x0000, 0x0240, 0x05A0, 0x05A0, 0x05A0, 0x05A0
+        },
+        { // shoot1 (Blast 1)
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0240,
+            0x0240, 0x0000, 0x0000, 0x0240, 0x05A0, 0x05A0, 0x05A0, 0x05A0
+        },
+        { // shoot2 (Blast 2)
+            0x0000, 0x0000, 0x0000, 0x0810, 0x05A0, 0x0240, 0x05A0, 0x0810,
+            0x0000, 0x0000, 0x0000, 0x0240, 0x05A0, 0x05A0, 0x05A0, 0x05A0
+        }
+    }
+};
 typedef struct {
       float x;
       float y;
@@ -385,18 +454,21 @@ void Engine_Update(float dt) {
         planeY = oldPlaneX * sinA + planeY * cosA;
     }
 
-    // 3. P1: Fire weapon
-    if (Controls_ReadButton(BTN_FIRE) && player_ammo > 0) {
-        shoot_timer = (current_weapon == 0) ? 0.12f : 0.22f;
-        player_ammo--;
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
-        Handle_Player_Shot();
-    }
+    // 3. P1: Fire weapon (Taser is free; Pistol/Shotgun use ammo)
+        if (Controls_ReadButton(BTN_FIRE) && (current_weapon == 0 || player_ammo > 0)) {
+            const float fire_times[NUM_WEAPONS] = { 0.24f, 0.22f, 0.28f };
+            shoot_timer = fire_times[current_weapon];
+            if (current_weapon > 0) {
+                player_ammo--;
+            }
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+            Handle_Player_Shot();
+        }
 
-    // 4. P2: Change weapon
-    if (Controls_ReadButton(BTN_WEAPON)) {
-        current_weapon = !current_weapon;
-    }
+        // 4. P2: Cycle through all 3 weapons (0 = Taser, 1 = Pistol, 2 = Shotgun)
+        if (Controls_ReadButton(BTN_WEAPON)) {
+            current_weapon = (current_weapon + 1) % NUM_WEAPONS;
+        }
 
     // 5. P3: Show Life on 7-seg
     if (Controls_ReadButton(BTN_SHOW_LIFE)) {
@@ -422,6 +494,7 @@ void Engine_Update(float dt) {
     }
 
     Update_Enemies(dt);
+    const float fire_times[NUM_WEAPONS] = { 0.24f, 0.22f, 0.28f };
 }
 
 static void Render_Enemies(void) {
@@ -525,37 +598,62 @@ static void Draw_HUD_And_Weapon(void) {
     OLED_DrawPixel(64, 29, 1);
     OLED_DrawPixel(64, 35, 1);
 
+    uint8_t frame = 0;
+        if (shoot_timer > 0.12f)      frame = 1; // First half of shot
+        else if (shoot_timer > 0.0f)  frame = 2; // Second half of shot
+
     // Damage border flash when hit by an enemy
     if (damage_flash > 0.0f) {
         OLED_DrawVertLine(0, 0, 63, 1);
         OLED_DrawVertLine(127, 0, 63, 1);
     }
 
-    // Weapon sprite (Pistol vs Double-Barrel Shotgun)
-    int recoil = (shoot_timer > 0.0f) ? 3 : 0;
-    int top_y = (current_weapon == 0 ? 48 : 45) + recoil;
-    int half_w = (current_weapon == 0) ? 6 : 11;
+    // Custom 16x16 weapon sprite scaled 2x (32x32) at bottom-center
+        int recoil = (shoot_timer > 0.0f) ? 3 : 0;
+        int start_x = 48;          // (128 - 32) / 2
+        int start_y = 32 + recoil; // Bottom of 64px screen + kickback
 
-    for (int x = 64 - half_w; x <= 64 + half_w; x++) {
-        OLED_DrawVertLine(x, top_y, 63, 0);
-    }
-    OLED_DrawVertLine(64 - half_w, top_y, 63, 1);
-    OLED_DrawVertLine(64 + half_w, top_y, 63, 1);
-    if (current_weapon == 1) {
-        OLED_DrawVertLine(64, top_y, 63, 1);
-    }
-    for (int x = 64 - half_w; x <= 64 + half_w; x++) {
-        OLED_DrawPixel(x, top_y, 1);
-    }
-    OLED_DrawVertLine(64, top_y - 2, top_y, 1);
+        const uint16_t *spr = weapon_sprites[current_weapon][frame];
 
-    if (shoot_timer > 0.04f) {
-        OLED_DrawVertLine(64, 38, 45, 1);
-        OLED_DrawVertLine(61, 41, 45, 1);
-        OLED_DrawVertLine(67, 41, 45, 1);
-    }
+        for (int ty = 0; ty < 16; ty++) {
+            for (int tx = 0; tx < 16; tx++) {
+                uint16_t mask = (1U << (15 - tx));
+                uint8_t on = (spr[ty] & mask) ? 1 : 0;
+
+                uint8_t draw = 0;
+                uint8_t color = 1;
+
+                if (on) {
+                    draw = 1;
+                    color = 1; // White weapon pixel
+                } else {
+                    // Black outline around the gun so white brick walls don't blend into it
+                    uint8_t l = (tx > 0)  && (spr[ty] & (1U << (16 - tx)));
+                    uint8_t r = (tx < 15) && (spr[ty] & (1U << (14 - tx)));
+                    uint8_t u = (ty > 0)  && (spr[ty - 1] & mask);
+                    uint8_t d = (ty < 15) && (spr[ty + 1] & mask);
+                    if (l || r || u || d) {
+                        draw = 1;
+                        color = 0;
+                    }
+                }
+
+                if (draw) {
+                    int px = start_x + tx * 2;
+                    int py = start_y + ty * 2;
+                    for (int dy = 0; dy < 2; dy++) {
+                        for (int dx = 0; dx < 2; dx++) {
+                            int sx = px + dx;
+                            int sy = py + dy;
+                            if (sx >= 0 && sx < SCREEN_W && sy >= 0 && sy < SCREEN_H) {
+                                OLED_DrawPixel(sx, sy, color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
 }
-
 static void Draw_End_Banner(uint8_t won) {
     OLED_Clear();
     // Draw a crisp double border frame
@@ -661,17 +759,36 @@ void Engine_Render(void) {
         z_buffer[x] = perpWallDist;
 
         int lineHeight = (int)((float)SCREEN_H / perpWallDist);
-        int drawStart = -lineHeight / 2 + SCREEN_H / 2;
-        int drawEnd   =  lineHeight / 2 + SCREEN_H / 2;
+                if (lineHeight < 1) lineHeight = 1;
+                int drawStart = -lineHeight / 2 + SCREEN_H / 2;
+                int drawEnd   =  lineHeight / 2 + SCREEN_H / 2;
 
-        if (side == 0 || (x % 2 == 0)) {
-            OLED_DrawVertLine(x, drawStart, drawEnd, 1);
-        } else {
-            OLED_DrawPixel(x, drawStart, 1);
-            OLED_DrawPixel(x, drawEnd, 1);
-        }
+                // Calculate exact horizontal hit position on the wall (0.0 to 1.0)
+                float wallX = (side == 0) ? (posY + perpWallDist * rayDirY)
+                                          : (posX + perpWallDist * rayDirX);
+                wallX -= floorf(wallX);
+
+                int texX = (int)(wallX * 16.0f);
+                if (texX < 0) texX = 0;
+                if (texX > 15) texX = 15;
+                uint16_t wall_mask = (1U << (15 - texX));
+
+                int y0 = (drawStart < 0) ? 0 : drawStart;
+                int y1 = (drawEnd >= SCREEN_H) ? (SCREEN_H - 1) : drawEnd;
+
+                for (int y = y0; y <= y1; y++) {
+                    int texY = ((y - drawStart) * 16) / lineHeight;
+                    if (texY < 0) texY = 0;
+                    if (texY > 15) texY = 15;
+
+                    if (wall_brick[texY] & wall_mask) {
+                        // Side 0: solid bricks; Side 1: dithered bricks for 3D corner contrast
+                        if (side == 0 || ((x + y) & 1U)) {
+                            OLED_DrawPixel(x, y, 1);
+                        }
+                    }
+                }
     }
-
     // 2. Render billboard enemies clipped by z_buffer[]
     Render_Enemies();
 
