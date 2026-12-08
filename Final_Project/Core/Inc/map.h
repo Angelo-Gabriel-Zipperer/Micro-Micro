@@ -15,5 +15,6 @@ void MatrixMap_UpdateFromPlayer(const uint8_t map[16][16], float posX, float pos
         						const float *enemyX, const float *enemyY,
 								const uint8_t *enemyAlive, int enemyCount);
 void MatrixMap_DrawRow(uint8_t row); // Called every 1 ms from SysTick_Handler
+void MatrixMap_ShowBossHP(int hp);
 
 #endif /* INC_MAP_H_ */
