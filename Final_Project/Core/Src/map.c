@@ -93,3 +93,14 @@ void MatrixMap_Tick_1ms(void) {
 
     current_row = (current_row + 1) & 0x07U;
 }
+
+void MatrixMap_ShowBossHP(int hp) {
+    int cols = (hp > 0) ? ((hp + 9) / 10) : 0; // 80 -> 8 cols, 70 -> 7 ... 0 -> 0
+    for (int row = 0; row < 8; row++) {
+        uint8_t row_bits = 0;
+        for (int col = 0; col < cols; col++) {
+            row_bits |= (1U << col); // Swap to (7 - col) if bar drains left-to-right
+        }
+        matrix_fb[row] = row_bits;   // Replace 'matrix_fb' with your matrix buffer name in map.c
+    }
+}
